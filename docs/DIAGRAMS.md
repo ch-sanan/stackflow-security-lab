@@ -8,40 +8,35 @@ Each diagram follows the code in this repository. GitHub draws them automaticall
 - [CallStack: LIFO](#callstack-lifo)
 - [ExecQueue: FIFO](#execqueue-fifo)
 - [SnapshotList: doubly-linked list](#snapshotlist-doubly-linked-list)
-- [CallTree: N-ary tree](#calltree-n-ary-tree)
 - [Class overview](#class-overview)
 
 ## The overflow in memory
 
 ![Memory after each input](images/overflow-concept.svg)
 
-`strcpy` also writes a zero byte after the text. With a 20-byte input, that zero
-lands on the first byte of `canary_guard`, so its value changes from
-`0xCAFEBABE` to `0xCAFEBA00`.
+The copy starts at `buffer[0]` and moves up. After 16 bytes it leaves the buffer: bytes 17 to 20 land
+on `auth_flag`, and bytes 21 to 24 land on `canary_guard`.
 
 ## One test from start to finish
-
-The lab runs each target in a child process, so a crash there does not stop the lab.
 
 ```mermaid
 sequenceDiagram
     participant Q as ExecQueue
     participant L as dsa_lab
-    participant H as Harness
-    participant C as Child process
+    participant V as run_vuln_frame
+    participant F as run_fixed_frame
     participant S as SnapshotList
     L->>Q: dequeue()
     Q-->>L: next test input
-    L->>H: execute_stack_test()
-    H->>C: pipe + fork + execv
-    C-->>H: KEY=VALUE lines
-    C-->>H: exit code or signal (waitpid)
-    H-->>L: FrameSnapshot
+    L->>V: same input
+    V-->>L: FrameSnapshot (may be corrupted)
     L->>S: append(snapshot)
-    L->>L: draw the memory table
+    L->>F: same input
+    F-->>L: FrameSnapshot (intact)
+    L->>S: append(snapshot)
 ```
 
-This runs twice for every input: first with `vuln_stack`, then with `fixed_stack`.
+Both routines run inside the lab itself. After each one, the lab draws its memory table.
 
 ## FixedArray: bounds check
 
@@ -77,8 +72,7 @@ flowchart LR
     A -->|"next"| B["15 B"]
     B -->|"next"| C["20 B"]
     C -->|"next"| D["24 B"]
-    D -->|"next"| E["72 B"]
-    R(["rear_<br/>enqueue here"]) --> E
+    R(["rear_<br/>enqueue here"]) --> D
 ```
 
 ## SnapshotList: doubly-linked list
@@ -96,22 +90,6 @@ flowchart LR
     T(["tail_"]) --> C
     K(["cursor_"]) -.-> B
 ```
-
-## CallTree: N-ary tree
-
-A function can call any number of others, so each node keeps a list of children.
-This is the call graph the overflow demo builds:
-
-```mermaid
-flowchart TD
-    M["main"] --> R["run_frame<br/>char buffer[16]"]
-    R --> S["strcpy<br/>unchecked copy"]
-    R --> P["print_telemetry"]
-```
-
-A search visits a node before its children (pre-order DFS): `main`, `run_frame`,
-`strcpy`, `print_telemetry`. In the worst case it visits all `V` nodes, so it is `O(V)`.
-Deleting works the other way round: children first, then the parent (post-order).
 
 ## Class overview
 
@@ -144,24 +122,16 @@ classDiagram
         +step_backward() bool
         +find_first_corruption() FrameSnapshot
     }
-    class CallTree {
-        -CallNode* root_
-        +set_root(name)
-        +add_call(parent, name)
-        +find_function(name) CallNode
-    }
     class LabState {
         validator_buf
         call_stack
         snapshots
         payload_queue
-        call_tree
     }
     LabState *-- FixedArray
     LabState *-- CallStack
     LabState *-- ExecQueue
     LabState *-- SnapshotList
-    LabState *-- CallTree
 ```
 
 `LabState` in `src/main.cpp` holds one of each, so every menu option shares the same data.
